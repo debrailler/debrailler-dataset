@@ -1,0 +1,6 @@
+.review/
+release/
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
