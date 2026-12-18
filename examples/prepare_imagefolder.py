@@ -1,4 +1,4 @@
-"""Make a local Hugging Face ImageFolder view from a verified extracted bundle.
+"""Make a local Hugging Face ImageFolder view from a verified default local view.
 
 This does not require the datasets library and does not upload anything.
 """
@@ -18,6 +18,9 @@ def main():
     bundle, out = args.bundle.resolve(strict=True), args.output.resolve()
     if out.exists() or out.is_relative_to(bundle):
         parser.error("output must be a new directory outside the extracted bundle")
+    if not (bundle / "images").is_dir() or not (bundle / "metadata.jsonl").is_file():
+        parser.error("Use the complete default view created with --with-browser. "
+                     "For either labels ZIP use examples/read_dataset.py after extraction.")
     records = defaultdict(list)
     for line in (bundle/"metadata.jsonl").read_text(encoding="utf-8").splitlines():
         p = json.loads(line)

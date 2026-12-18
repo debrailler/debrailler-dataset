@@ -6,7 +6,7 @@ It contains no source photos, models, or release annotation records.
 
 ## Get the v0.1 data assets
 
-From the same authorized GitHub release, save `SHA256SUMS`,
+From the same [Dataset release](https://github.com/debrailler/debrailler-dataset/releases), save `SHA256SUMS`,
 `debrailler-commons-labels-v0.1.zip`, `debrailler-commons-addon-labels-v0.1.zip`,
 `commons72.jsonl`, and `COMMONS72-INSTRUCTIONS.md` together outside this checkout.
 
@@ -27,6 +27,24 @@ Use [the 84-record guide](DOWNLOAD.md) for the default archive and [the
 commands from a clean checkout. You can read the labels without downloading
 photos. A photo grant does not settle separate rights in artwork, text,
 brands or people.
+
+## Read labels without downloading photos
+
+After checking the release checksums and extracting the two ZIPs as described in
+[the setup guide](DOWNLOAD-COMMONS72.md), run these from the repository root.
+Use the same shell so `work` points to your extracted folders.
+
+```sh
+python3 -B examples/read_dataset.py "$work/default-labels"
+python3 -B examples/read_dataset.py "$work/addon-labels"
+```
+
+These commands need only Python 3.11+ and print label counts. They do not
+fetch images or verify release checksums. The default package has 84 records
+in `metadata.jsonl`. The add-on has 72 in `labels.jsonl`. Match its IDs to
+`commons72.jsonl` by ID, never by row number. Use the recorded coordinate
+frame before applying a box. A downloaded WebP may have a different file
+digest from the historical raster.
 
 ## Annotate your own JPEG or PNG
 

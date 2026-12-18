@@ -15,14 +15,14 @@ python -m pip install -r requirements.txt
 python -m debrailler_dataset.download --bundle '/path/to/extracted-labels' --check-manifest
 
 # Download, sanitize and verify all images, then create a self-contained offline view.
-mkdir -p ./release
+mkdir -p "$HOME/debrailler-views"
 python -m debrailler_dataset.download \
   --bundle '/path/to/extracted-labels' \
-  --output './release/local-commons-view' \
+  --output "$HOME/debrailler-views/local-commons-view" \
   --with-browser
 ```
 
-Open `./release/local-commons-view/index.html`. The browser option copies only
+Open `$HOME/debrailler-views/local-commons-view/index.html`. The browser option copies only
 `index.html`, `metadata.jsonl`, `DATASET.md`, and `CREDITS.md` after all images
 and thumbnails are present and verified. Keep `images/` and `thumbs/` alongside
 these files. The label archive and extracted directory stay unchanged. If you
@@ -33,6 +33,20 @@ For a small check, omit `--with-browser` and add a single `--id commons-311471`
 (or repeat `--id` for a few records). Only Commons records are fetched. Do not
 publish local outputs automatically; keep the individual image attribution and
 modification notices if you redistribute any derivative under its license.
+
+## Read a complete local view
+
+Only after a successful `--with-browser` run, you can verify the image
+hashes and create a private ImageFolder copy. Keep the credits alongside it.
+
+```sh
+view="$HOME/debrailler-views/local-commons-view"
+python3 -B examples/read_dataset.py "$view"
+python3 -B examples/prepare_imagefolder.py "$view" "$HOME/debrailler-views/imagefolder"
+```
+
+The second command requires a fresh output directory and all 84 local photos.
+The add-on uses separate labels and a different frame and credit workflow.
 
 ## What the pins check
 
