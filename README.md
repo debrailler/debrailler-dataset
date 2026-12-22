@@ -45,4 +45,6 @@ python3 -B -m unittest discover -s tests
 
 Tools, tests, and documentation in this repository are licensed under the **[MIT License](LICENSE)**. [Pillow 13.0.0](https://pillow.readthedocs.io/en/stable/about.html) installs separately under its MIT-CMU license.
 
-The code license does not cover third-party Wikimedia Commons photographs or depicted material; preserve the per-image credits bundled in each release archive (`CREDITS.md` / credit JSONs).
+For both v0.1 label archives, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/legalcode.en) applies only to Debrailler’s rights in its annotations and the selection and arrangement of records. See `DATASET-LICENSE-NOTICE.md` in the default archive and `LICENSE-NOTICE.md` in the add-on.
+
+Neither grant covers third-party photos, text, artwork or brands. Check each photo’s license and any separate rights in what it depicts. Keep the per-image credits in `CREDITS.md`, `SOURCES.md` and any downloaded credit JSON alongside the corresponding material.
