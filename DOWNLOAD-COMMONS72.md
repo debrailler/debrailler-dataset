@@ -4,7 +4,7 @@ The add-on release provides 72 disjoint records (18 full, 40 region-only, 14 neg
 
 ## 1. Verify Release Checksums
 
-Save `SHA256SUMS`, both label ZIPs, `commons72.jsonl`, and this guide in one folder outside the checkout:
+Save `SHA256SUMS`, both label ZIPs, `commons72.jsonl`, and `COMMONS72-INSTRUCTIONS.md` from the same release in one folder outside the checkout.
 
 ```sh
 assets="/path/to/release-assets"
@@ -37,7 +37,9 @@ python -B -m debrailler_dataset.download_commons72 \
   --manifest "$assets/commons72.jsonl" --preview --id commons-69406388
 ```
 
-Fetch only the previewed IDs into a fresh output folder outside Git checkouts (max 16 IDs / 256 MiB per run; saves metadata-stripped lossless WebP + credit JSON):
+**For private local review only.** Fetching transfers the entire original, including camera metadata and every embedded frame, into temporary storage. The tool saves only the reviewed frame as a lossless WebP with a credit JSON. Stripping metadata leaves faces and text visible.
+
+Use the preview digest for the same IDs in the same order. Choose a fresh output folder outside checkouts, catalogs and label folders. Each run accepts up to 16 IDs and 256 MiB of originals.
 
 ```sh
 python -B -m debrailler_dataset.download_commons72 \
@@ -50,4 +52,4 @@ python -B -m debrailler_dataset.download_commons72 \
 
 - Match add-on records between `labels.jsonl` and `commons72.jsonl` by `id`, never by line number.
 - The 72-record catalog covers 59 JPEGs, 2 PNGs, 7 MPOs, and 4 stale-index JPEGs; source hashes, frame indices, and dimensions are enforced at fetch time.
-- Preserve each photo's credit JSON alongside the saved image; Wikimedia photo licenses do not clear third-party artwork, logos, or people depicted in a photo.
+- Keep each credit JSON with its image. The [CC0 dedication for labels](README.md#license) grants no rights to photos or third-party text. Check the photo license and separate rights in artwork, brands and likenesses before any reuse.
