@@ -9,7 +9,7 @@ import warnings
 from PIL import Image, ImageCms, ImageOps, JpegImagePlugin, MpoImagePlugin, __version__
 from . import download as base
 from .materialize_photo import ROTATE
-from .download_optional import MAX_PIXELS
+from .commons import MAX_PIXELS
 
 FRAME_KEYS = {
     'container', 'frame_count', 'frame_index', 'width', 'height', 'orientation',

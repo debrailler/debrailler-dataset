@@ -5,6 +5,7 @@ import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -12,8 +13,9 @@ import re
 import sys
 import tempfile
 from unicodedata import category
+from urllib.error import HTTPError, URLError
 
-from . import download as base, download_optional as opt
+from . import commons, download as base
 from . import commons72_image as frames
 
 # Independent trust anchors. Refresh only after a new review. A manifest, hash
@@ -42,8 +44,11 @@ STATIONS = {'commons-143894240', 'commons-160111547', 'commons-165331703'}
 CONTEXT = READABLE | STATIONS | {'commons-69406388'}
 FRAME_AUDIT = '12e96e9fa58d54b8d08c5b01bdb4aa39654b6917f1cdb4bb2f316ea96afc1ee9'
 NATIVE_REVIEW = '0d24325486824a172f73f03805f167b2041d4ac260b0e6fad96034819a75f113'
-PROTECTED = ('.git', 'sources.jsonl', 'labels.jsonl', 'metadata.jsonl', 'index.html',
-             'candidate-sources.jsonl', 'commons72.jsonl', 'DATASET.md', 'CREDITS.md', 'SOURCES.md')
+MAX_MANIFEST = 512 << 10
+MAX_API = 512 << 10
+MAX_BATCH = 16
+MAX_BATCH_SOURCE = 256 << 20
+MAX_BATCH_DERIVATIVE = 512 << 20
 
 
 def require(ok, message='invalid or incomplete catalog record'):
@@ -56,7 +61,7 @@ def digest(data):
 
 
 def text(value):
-    opt.clean_text(value, 'review text')
+    commons.clean_text(value, 'review text')
     require(not any(category(c).startswith('C') for c in value))
     require(not re.search(r'@|(?:https?|file|data|javascript):|www\.', value, re.I))
     return value
@@ -68,11 +73,11 @@ def validate_record(row):
     require(base.PUBLIC_ID.fullmatch(rid) and row['label_scope'] in ('full', 'region_only', 'negative', 'link_only'))
     require(set(source) == {'page_title', 'file_page', 'uploaded_at', 'sha1', 'mime', 'width', 'height', 'bytes'})
     require(source['page_title'].startswith('File:') and source['file_page'].isascii())
-    name = opt.commons_file(source['file_page'])
-    require(opt.title_key(source['page_title'][5:]) == name and not set(name) & set('/\\%#?@'))
+    name = commons.commons_file(source['file_page'])
+    require(commons.title_key(source['page_title'][5:]) == name and not set(name) & set('/\\%#?@'))
     require(not re.search(r'%(?![a-fA-F0-9]{2})|[?#]', source['file_page']))
     require(source['mime'] in ('image/jpeg', 'image/png'))
-    opt.upload_time(source['uploaded_at'])
+    commons.upload_time(source['uploaded_at'])
     base.pinned(source['sha1'], 40)
     base.integer(source['bytes'], minimum=1, maximum=base.MAX_SOURCE)
     require(set(ref) == {'width', 'height', 'manual_rotation_ccw', 'sha256'})
@@ -81,7 +86,7 @@ def validate_record(row):
     for raster in (source, ref):
         for k in ('width', 'height'):
             base.integer(raster[k], minimum=1, maximum=16383)
-        require(raster['width'] * raster['height'] <= opt.MAX_PIXELS)
+        require(raster['width'] * raster['height'] <= commons.MAX_PIXELS)
     require(set(rights) == {'handling', 'photo_license', 'photo_license_url', 'public_warning', 'warning_codes',
                             'label_scope_warning', 'credit_provenance', 'credit_required', 'fop_or_permission_notice'})
     require(rights['handling'] == 'opt_in_with_scope_warning', 'privacy hold')
@@ -107,14 +112,14 @@ def validate_record(row):
     if rights['photo_license'] == 'Public domain':
         require(rights['photo_license_url'] is None)
     else:
-        opt.cc_license(rights['photo_license'], rights['photo_license_url'])
+        commons.cc_license(rights['photo_license'], rights['photo_license_url'])
     if row['status'] == PENDING:
         proof = row['review']
         if proof is not None:
             require(set(proof) == {'original_sha256', 'url', 'lastrevid', 'frame', 'pending'})
             base.pinned(proof['original_sha256'], 64)
             base.integer(proof['lastrevid'], minimum=1, maximum=2**63 - 1)
-            require(opt.upload(proof['url']) == (name, source['mime']) and proof['pending'])
+            require(commons.upload(proof['url']) == (name, source['mime']) and proof['pending'])
             for reason in proof['pending']:
                 text(reason)
         return
@@ -125,8 +130,8 @@ def validate_record(row):
     base.pinned(review['original_sha256'], 64)
     base.pinned(review['credit_review_sha256'], 64)
     base.integer(review['lastrevid'], minimum=1, maximum=2**63 - 1)
-    require(not set('?#') & set(review['url']) and opt.upload(review['url']) == (name, source['mime']))
-    credit = opt.photo_credit(review['credit'], name)
+    require(not set('?#') & set(review['url']) and commons.upload(review['url']) == (name, source['mime']))
+    credit = commons.photo_credit(review['credit'], name)
     if rid == 'commons-175359330':
         # The exact displayed Commons User title is a repeated public account name.
         require(digest(credit['display'].encode()) == '8c54cace32e1681ec588205d790bb44c11b8312c81255dda3155ead4a65a8e1a')
@@ -174,8 +179,8 @@ def scope_bytes(rows):
 
 def load_catalog(path):
     with base.regular_input(path) as stream:
-        raw = stream.read(opt.MAX_MANIFEST + 1)
-    require(len(raw) <= opt.MAX_MANIFEST and digest(raw) == CATALOG_SHA256, 'catalog SHA-256 mismatch')
+        raw = stream.read(MAX_MANIFEST + 1)
+    require(len(raw) <= MAX_MANIFEST and digest(raw) == CATALOG_SHA256, 'catalog SHA-256 mismatch')
     rows = [json.loads(line, object_pairs_hook=base._unique_dict, parse_constant=base._forbid_constant)
             for line in raw.decode('utf-8').removesuffix('\n').split('\n')]
     require(len(rows) == 72 and all(type(r) is dict for r in rows))
@@ -202,10 +207,9 @@ def load_catalog(path):
 def as_photo(row):
     require(row['status'] == ALLOWED, 'source is still held')
     validate_record(row)
-    src, ref, review = row['source'], row['reference'], row['review']
-    return opt.OptionalSource(row['id'], review['url'], src['sha1'], review['original_sha256'],
-                              src['bytes'], review['frame']['orientation'], ref['manual_rotation_ccw'],
-                              (ref['width'], ref['height']), review['lastrevid'], src['mime'], review['credit'])
+    src, review = row['source'], row['review']
+    return commons.Source(row['id'], review['url'], src['sha1'], review['original_sha256'],
+                          src['bytes'], review['lastrevid'], src['mime'], review['credit'])
 
 
 # Only these literal diagnostics can reach the console during a transfer.
@@ -243,7 +247,7 @@ class CheckedTransport:
     """Restrict the existing non-redirecting opener to the exact three requests for this ID."""
     def __init__(self, opener, photo):
         self.opener = opener
-        self.targets = {opt.api_request(photo, notices=n).full_url: 'application/json' for n in (False, True)}
+        self.targets = {commons.api_request(photo, notices=n).full_url: 'application/json' for n in (False, True)}
         self.targets[photo.url] = photo.mime
         self.photo = photo
 
@@ -268,8 +272,53 @@ class CheckedTransport:
             raise
 
 
-class Client(opt.OptionalClient):
-    def _retry(self, action):
+class Client(base.CommonsDownloader):
+    def _api_once(self, req, deadline):
+        try:
+            response = self.opener.open(req, timeout=base.SOCKET_TIMEOUT)
+        except HTTPError as exc:
+            try:
+                self._status(exc.code, exc.headers)
+            finally:
+                exc.close()
+            raise base.SourceFailure('Commons API HTTP error') from exc
+        except (OSError, URLError, HTTPException) as exc:
+            raise base.Retryable('Commons API connection failed or timed out') from exc
+        with response:
+            self._status(response.status, response.headers)
+            if (response.geturl() != req.full_url or
+                    response.headers.get('Content-Encoding', 'identity').strip().lower() != 'identity' or
+                    response.headers.get('Content-Type', '').partition(';')[0].strip().lower() != 'application/json'):
+                raise base.SourceFailure('unexpected Commons API response URL or container')
+            length = response.headers.get('Content-Length')
+            if length is not None and (not re.fullmatch(r'[0-9]{1,10}', length) or int(length) > MAX_API):
+                raise base.SourceFailure('Commons API response exceeds the permitted bytes')
+            data = bytearray()
+            while True:
+                try:
+                    if self.clock() >= deadline:
+                        raise TimeoutError('Commons API attempt deadline')
+                    block = response.read1(min(base.CHUNK, MAX_API - len(data) + 1))
+                    if self.clock() >= deadline:
+                        raise TimeoutError('Commons API attempt deadline')
+                except (OSError, HTTPException) as exc:
+                    raise base.Retryable('Commons API response interrupted or timed out') from exc
+                if not block:
+                    break
+                data.extend(block)
+                if len(data) > MAX_API:
+                    raise base.SourceFailure('Commons API response exceeds the permitted bytes')
+            if length is not None and len(data) != int(length):
+                raise base.SourceFailure('truncated Commons API response')
+            try:
+                payload = json.loads(data.decode('utf-8'), object_pairs_hook=base._unique_dict, parse_constant=base._forbid_constant)
+                if not isinstance(payload, dict):
+                    raise ValueError('expected object')
+            except (ValueError, RecursionError) as exc:
+                raise base.SourceFailure('unexpected Commons API response; no fetch attempted') from exc
+            return payload
+
+    def _request(self, action):
         # Serial requests. Stop the batch at the first backoff response, even
         # on a single busy API reply. Never queue older uploads or try mirrors.
         wait = self.last_start + SPACE - self.clock()
@@ -288,23 +337,23 @@ class Client(opt.OptionalClient):
         self.opener = CheckedTransport(previous, photo)
         try:
             def check_live(deadline):
-                page = self._api_once(opt.api_request(photo), deadline)
-                revision = opt.current_version(page, photo)
+                page = self._api_once(commons.api_request(photo), deadline)
+                revision = commons.current_version(page, photo)
                 entry = page['query']['pages'][0]
                 current = entry['imageinfo'][0]
                 require(entry['title'] == src['page_title'] and current['timestamp'] == src['uploaded_at']
-                        and current['url'] in (photo.url, photo.url + '?' + opt.TRACKING)
+                        and current['url'] in (photo.url, photo.url + '?' + commons.TRACKING)
                         and all(type(current[k]) is int and current[k] == src[k] for k in ('width', 'height')),
                         'current upload changed')
                 return revision
 
             with step('page'):
-                revision = self._retry(check_live)
+                revision = self._request(check_live)
             with step('notices'):
-                notices = opt.api_request(photo, notices=True)
-                self._retry(lambda until: opt.check_notices(self._api_once(notices, until), photo, revision))
+                notices = commons.api_request(photo, notices=True)
+                self._request(lambda until: commons.check_notices(self._api_once(notices, until), photo, revision))
             with step('source'):
-                self._retry(lambda until: self._fetch_once(photo, raw, until))
+                self._request(lambda until: self._fetch_once(photo, raw, until))
             return revision
         finally:
             self.opener = previous
@@ -347,7 +396,7 @@ def save_one(row, temp, client, fd, publish, remaining):
             note.write_bytes(body)
             rid = row['id']
         with step('install'):
-            opt.install_pair(fd, rid, ((image, rid + '.webp', derived), (note, rid + '.credit.json', digest(body))), publish)
+            commons.install_pair(fd, rid, ((image, rid + '.webp', derived), (note, rid + '.credit.json', digest(body))), publish)
         return size
 
 
@@ -356,18 +405,13 @@ def _download(chosen, manifest, output):
     _, visible = load_catalog(manifest)
     require(all(r['status'] == ALLOWED and visible.get(r['id']) == r for r in chosen),
             'selection no longer matches the catalog')
-    # Reuse the untouched original exclusive directory creation and pair installer.
-    # Reject even partial browser, label, and catalog trees.
-    canonical = output.resolve(strict=False)
-    require(not any(os.path.lexists(p / name) for p in (canonical, *canonical.parents) for name in PROTECTED),
-            'refused browser, labels, catalog or Git output path')
     scratch = Path('/tmp').resolve(strict=True)
-    require(not scratch.is_relative_to(canonical), 'choose a separate output')
+    require(not scratch.is_relative_to(output.resolve(strict=False)), 'choose a separate output')
     require(frames.__version__ == '13.0.0', 'use the pinned Pillow release')
-    publish = opt.exclusive_directory_rename()
+    publish = commons.exclusive_directory_rename()
     client = Client()
-    remaining, saved = opt.MAX_BATCH_DERIVATIVE, 0
-    with opt.private_output(output, manifest=manifest) as fd, tempfile.TemporaryDirectory(
+    remaining, saved = MAX_BATCH_DERIVATIVE, 0
+    with commons.private_output(output, manifest=manifest) as fd, tempfile.TemporaryDirectory(
             prefix='debrailler-commons72-', dir=scratch) as temp:
         for row in chosen:
             try:
@@ -452,14 +496,14 @@ def main(argv=None):
             print(f'{len(rows)} catalog entries, {len(visible)} File pages, {len(rows)-len(visible)} privacy holds, '
                   f'{sum(r["status"] == ALLOWED for r in rows)} eligible for opt-in. No network used.')
             return 0
-        require(1 <= len(args.id) <= opt.MAX_BATCH and len(set(args.id)) == len(args.id)
+        require(1 <= len(args.id) <= MAX_BATCH and len(set(args.id)) == len(args.id)
                 and all(i in visible for i in args.id), 'select 1 to 16 unique visible IDs')
         chosen = [visible[i] for i in args.id]
         print(LOCAL, MPO)
         for row in chosen:
             describe(row)
         require(all(r['status'] == ALLOWED for r in chosen), 'selection includes a hold, no network used')
-        require(sum(r['source']['bytes'] for r in chosen) <= opt.MAX_BATCH_SOURCE, 'source batch exceeds 256 MiB')
+        require(sum(r['source']['bytes'] for r in chosen) <= MAX_BATCH_SOURCE, 'source batch exceeds 256 MiB')
         confirm = digest('\n'.join([CATALOG_SHA256, LOCAL, MPO, *args.id]).encode())
         if args.preview:
             print('To accept these warnings and the original transfer, use --confirm', confirm,

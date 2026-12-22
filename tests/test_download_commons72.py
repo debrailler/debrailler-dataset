@@ -13,9 +13,9 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from PIL import Image, PngImagePlugin, MpoImagePlugin
-from debrailler_dataset import download_commons72 as app
+from debrailler_dataset import commons, download_commons72 as app, download_optional
 
-d, f, opt = app.digest, app.frames, app.opt
+d, f = app.digest, app.frames
 MARKER = 'FAKE-private-camera-9A2'
 LINK = 'https://creativecommons.org/licenses/by-sa/4.0'
 SELECT = 'commons-300000001'
@@ -102,7 +102,7 @@ class FakeOpener:
 
 def pages(r):
     s, v = r['source'], r['review']
-    photo = {'url': v['url'] + '?' + opt.TRACKING, 'descriptionurl': s['file_page'], 'timestamp': s['uploaded_at'],
+    photo = {'url': v['url'] + '?' + commons.TRACKING, 'descriptionurl': s['file_page'], 'timestamp': s['uploaded_at'],
              'sha1': s['sha1'], 'size': s['bytes'], 'width': s['width'], 'height': s['height'], 'mime': s['mime'],
              'extmetadata': {'LicenseShortName': {'value': 'CC BY-SA 4.0'}, 'LicenseUrl': {'value': LINK},
                              'Restrictions': {'value': ''}}}
@@ -169,6 +169,8 @@ class Tests(unittest.TestCase):
             for k in ('credit', 'notices', 'original_sha256'):
                 self.assertEqual(receipt[k], row['review'][k])
             self.assertEqual(receipt['rights'], row['rights'])
+            self.assertNotIn('transcript', receipt)
+            self.assertNotIn('cells', receipt)
             self.assertEqual(receipt['local_webp_sha256'], d(image))
             self.assertEqual(receipt['file_page_revision'], row['review']['lastrevid'])
             self.assertTrue(receipt['changes'])
@@ -181,6 +183,10 @@ class Tests(unittest.TestCase):
             self.assertEqual([urlsplit(r.full_url).hostname for r in self.opener.requests],
                              ['commons.wikimedia.org'] * 2 + ['upload.wikimedia.org'])
             self.assertEqual(self.opener.requests[-1].full_url, row['review']['url'])
+            self.assertTrue(all(r.get_header('User-agent') == app.base.USER_AGENT for r in self.opener.requests))
+            if kind == 'PNG':
+                with self.assertRaises(ValueError):
+                    app.base.original_url(row['review']['url'])
             self.assertFalse(any('Cookie' in r.headers or 'Authorization' in r.headers for r in self.opener.requests))
 
     def test_mpo_nonzero_and_zero_only_with_explicit_binding(self):
@@ -316,8 +322,8 @@ class Tests(unittest.TestCase):
     def test_public_diagnostic_excludes_private_values(self):
         secret = MARKER + ' /private/tmp/sensitive ?token=SECRET'
         for key, target, member in (('render', f, 'render'), ('receipt', app, 'receipt'),
-                                    ('install', opt, 'install_pair'), ('page', opt, 'current_version'),
-                                    ('notices', opt, 'check_notices'), ('source', app.Client, '_fetch_once')):
+                                    ('install', commons, 'install_pair'), ('page', commons, 'current_version'),
+                                    ('notices', commons, 'check_notices'), ('source', app.Client, '_fetch_once')):
             self.out = self.root / key
             with patch.object(target, member, side_effect=ValueError(secret)):
                 self.assertEqual(self.stage(self.row, self.raw), 1)
@@ -368,10 +374,32 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 f.png_frame(raw)
 
+    def test_older_upload_cursor_is_not_followed_and_does_not_skip_notices(self):
+        items = replies(self.row, self.raw)
+        payload, _ = pages(self.row)
+        payload.pop('batchcomplete')
+        payload['continue'] = {'iistart': '2013-09-16T13:19:44Z', 'continue': '||info'}
+        items[0] = Response(payload)
+        self.assertEqual(self.stage(self.row, self.raw, items), 0)
+        requests = [req.full_url for req in self.opener.requests]
+        self.assertEqual(len(requests), 3)
+        self.assertTrue(all('iistart=' not in url and 'continue=' not in url for url in requests))
+        self.assertIn('action=parse', requests[1])
+        self.assertEqual(requests[-1], self.row['review']['url'])
+
+    def test_busy_api_or_file_stops_without_a_retry(self):
+        for i in range(3):
+            self.out = self.root / str(i)
+            items = replies(self.row, self.raw)
+            items[i] = Response({'error': {'code': 'maxlag'}}) if i < 2 else Response(b'', status=429)
+            self.assertEqual(self.stage(self.row, self.raw, items), 1)
+            self.assertIn('Retry-After', self.errors.getvalue())
+            self.assertEqual(len(self.opener.requests), i + 1)
+            self.assertEqual(list(self.out.iterdir()), [])
 
     def test_bad_live_identity_license_and_warning_before_original(self):
         for i, bad in enumerate(('width', 'revision', 'timestamp', 'license', 'privacy', 'missing', 'warning',
-                                 'parse', 'sha1', 'url', 'restriction', 'redirect', 'content-type', 'oversize')):
+                                 'parse', 'sha1', 'url', 'restriction', 'redirect', 'mirror', 'content-type', 'oversize')):
             a, b = pages(self.row)
             page = a['query']['pages'][0]
             current = page['imageinfo'][0]
@@ -394,14 +422,16 @@ class Tests(unittest.TestCase):
             replies_ = [Response(a), Response(b)]
             if bad == 'redirect':
                 replies_[0].status = 302
+            if bad == 'mirror':
+                replies_[0].url = 'https://mirrored.example/api'
             if bad == 'content-type':
                 replies_[0].headers.replace_header('Content-Type', 'text/html')
             if bad == 'oversize':
-                replies_[0].headers.replace_header('Content-Length', str(opt.MAX_API + 1))
+                replies_[0].headers.replace_header('Content-Length', str(app.MAX_API + 1))
             self.out = self.root / str(i)
             self.assertEqual(self.stage(self.row, self.raw, replies_), 1, bad)
             self.assertEqual(list(self.out.iterdir()), [], bad)
-            self.assertTrue(all(r.full_url.startswith(opt.API + '?') for r in self.opener.requests), bad)
+            self.assertTrue(all(r.full_url.startswith(commons.API + '?') for r in self.opener.requests), bad)
 
     def test_bad_original_bounds_mime_and_rate_limit(self):
         for i, bad in enumerate(('mime', 'location', 'chunked', 'length', 'missing', 'smaller', 'larger', 'digest',
@@ -444,6 +474,9 @@ class Tests(unittest.TestCase):
 
     def test_bad_privacy_credit_and_transport_inputs(self):
         for section, key, value in (
+                ('source', 'width', 16384), ('source', 'bytes', True), ('source', 'transcript', 'unapproved'),
+                ('credit', 'license', 'CC BY-NC 4.0'), ('credit', 'license_url', 'https://evil.example/'),
+                ('credit', 'source', 'https://commons.wikimedia.org/wiki/File:Wrong.jpg'),
                 ('rights', 'handling', 'targeted_review_before_public_raw_fetch'),
                 ('rights', 'warning_codes', ['bystander']), ('rights', 'warning_codes', ['private_details']),
                 ('rights', 'warning_codes', []), ('rights', 'public_warning', 'a@example.test'),
@@ -463,11 +496,57 @@ class Tests(unittest.TestCase):
     def test_failure_after_first_install_leaves_no_pair(self):
         def fail(*args):
             raise OSError('synthetic')
-        with patch.object(opt, 'exclusive_directory_rename', return_value=fail):
+        with patch.object(commons, 'exclusive_directory_rename', return_value=fail):
             self.assertEqual(self.stage(self.row, self.raw), 1)
         self.assertEqual(list(self.out.iterdir()), [])
         with self.assertRaises(ValueError):
             self.stage(self.row, self.raw)
+
+    def test_staging_failure_and_derivative_limits_leave_no_partial_pair(self):
+        install = app.base.install
+
+        def fail_credit(path, fd, name, pin):
+            if name.endswith('.credit.json'):
+                [staged] = self.out.iterdir()
+                self.assertTrue(staged.is_dir() and staged.name.startswith('.pending-'))
+                self.assertFalse((self.out / SELECT).exists())
+                raise OSError('synthetic credit write failed')
+            return install(path, fd, name, pin)
+
+        with patch.object(app.base, 'install', side_effect=fail_credit):
+            self.assertEqual(self.stage(self.row, self.raw), 1)
+        self.assertIn(app.DIAGNOSTICS['install'], self.errors.getvalue())
+        self.assertEqual(list(self.out.iterdir()), [])
+
+        self.out = self.root / 'small'
+        with patch.object(app, 'MAX_BATCH_DERIVATIVE', 1):
+            self.assertEqual(self.stage(self.row, self.raw), 1)
+        self.assertIn(app.DIAGNOSTICS['receipt'], self.errors.getvalue())
+        self.assertEqual(list(self.out.iterdir()), [])
+
+    def test_atomic_commit_refuses_even_an_empty_concurrent_destination(self):
+        publish = commons.exclusive_directory_rename()
+        for populated in (False, True):
+            with self.subTest(populated=populated):
+                self.out = self.root / f'concurrent-{populated}'
+                identities = []
+
+                def race(fd, staged, rid):
+                    ready = self.out / staged
+                    self.assertEqual(len(list(ready.iterdir())), 2)
+                    os.mkdir(rid, mode=0o700, dir_fd=fd)
+                    competing = self.out / rid
+                    if populated:
+                        (competing / 'untouched').write_bytes(b'other writer')
+                    identities.append(competing.stat().st_ino)
+                    publish(fd, staged, rid)
+
+                with patch.object(commons, 'exclusive_directory_rename', return_value=race):
+                    self.assertEqual(self.stage(self.row, self.raw), 1)
+                competing = self.out / SELECT
+                self.assertEqual(list(self.out.iterdir()), [competing])
+                self.assertEqual(competing.stat().st_ino, identities[0])
+                self.assertEqual([f.name for f in competing.iterdir()], ['untouched'] if populated else [])
 
     def test_changed_selection_is_rejected_at_download_boundary(self):
         changed = deepcopy(self.row)
@@ -480,7 +559,7 @@ class Tests(unittest.TestCase):
 
     def test_output_scope(self):
         for i, marker in enumerate(('.git', 'labels.jsonl', 'index.html', 'sources.jsonl', 'metadata.jsonl',
-                                    'CREDITS.md', 'candidate-sources.jsonl', 'commons72.jsonl')):
+                                    'DATASET.md', 'CREDITS.md', 'SOURCES.md', 'candidate-sources.jsonl', 'commons72.jsonl')):
             path = self.root / str(i)
             path.mkdir()
             (path / marker).touch()
@@ -493,10 +572,49 @@ class Tests(unittest.TestCase):
             self.stage(self.row, self.raw)
         link = self.root / 'alias'
         link.symlink_to(self.tmp, target_is_directory=True)
+        for existing in (self.tmp, link):
+            self.out = existing
+            with self.assertRaises(ValueError):
+                self.stage(self.row, self.raw)
+            self.assertFalse(self.opener.requests)
         self.out = link / 'out'
         with self.assertRaises((ValueError, OSError)):
             self.stage(self.row, self.raw)
         self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def test_deprecated_command_uses_only_the_current_catalog_and_controls(self):
+        self.manifest.write_text('{"id":"commons-1","review":"source-verified; optional local review only"}\n')
+        with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err, patch.object(app, 'Client') as client:
+            self.assertEqual(download_optional.main([*self.args, '--check-manifest']), 1)
+            self.assertIn('SHA-256 mismatch', err.getvalue())
+            self.assertIn('download_commons72', err.getvalue())
+            with self.assertRaises(SystemExit) as exc:
+                download_optional.main([*self.args, '--id', SELECT, '--output', str(self.out), '--acknowledge'])
+            self.assertEqual(exc.exception.code, 2)
+            with patch.object(app, 'load_catalog', return_value=([self.row], {SELECT: self.row})):
+                self.assertEqual(download_optional.main([*self.args, '--preview', '--id', SELECT]), 0)
+                self.assertIn(self.row['rights']['public_warning'], out.getvalue())
+                self.assertIn('--acknowledge-scope --acknowledge-original', out.getvalue())
+            client.assert_not_called()
+        self.assertFalse(self.out.exists())
+
+    def test_selection_bounds_and_confirmations_bind_exact_id_order(self):
+        rows = [dict(self.row, id=f'commons-{i}') for i in range(1, 18)]
+        visible = {r['id']: r for r in rows}
+        args = [arg for rid in visible for arg in ('--id', rid)]
+        with patch.object(app, 'load_catalog', return_value=(rows, visible)), patch.object(app, 'Client') as client:
+            self.assertEqual(self.cli('--preview', *args)[0], 1)
+            self.assertEqual(self.cli('--preview', *args[:-2])[0], 0)
+            with patch.object(app, 'MAX_BATCH_SOURCE', len(self.raw)):
+                self.assertEqual(self.cli('--preview', *args[:4])[0], 1)
+            status, preview, _ = self.cli('--preview', *args[:4])
+            self.assertEqual(status, 0)
+            confirm = preview.split('--confirm ')[1].split()[0]
+            status, _, _ = self.cli('--fetch', *args[2:4], *args[:2], '--output', str(self.out),
+                                    '--confirm', confirm, '--acknowledge-scope', '--acknowledge-original')
+            self.assertEqual(status, 1)
+            client.assert_not_called()
+        self.assertFalse(self.out.exists())
 
     def test_actual_selection_preview_confirmation_and_cli(self):
         # Trust injection is test-only. Production accepts only the pinned catalog.
