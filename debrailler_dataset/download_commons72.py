@@ -22,7 +22,6 @@ from . import commons72_image as frames
 # sidecar, or data supplied by the caller cannot authorize any additional ID.
 CATALOG_SHA256 = 'a3aa03987fd46a7666c28073edde8b0968d1bda61a9d4c1764c0b511fff6513b'
 SCOPE_SHA256 = '6b0ff677026324ae98a0b61546c469f603f051e665e8d9ade40dd6159c916aab'
-VISIBLE_IDS_SHA256 = '249226a1bfb30eaf57babe1f89b2b90abbca392ebac2310f6bf300ec3101e111'
 HOLD = 'privacy_hold'
 PENDING = 'matched_pending_review'
 ALLOWED = 'available_with_warning'
@@ -171,7 +170,8 @@ def validate_record(row):
 
 
 def scope_bytes(rows):
-    # Reconstruct the frozen source + rights projection, omitting new review decisions.
+    # The independent scope pin covers every ID, source, label scope and rights warning.
+    # Updating a review and its catalog pin must never silently change this roster.
     immutable = [r if r['status'] == HOLD else dict(r, status=PENDING, review=None) for r in rows]
     return b''.join((json.dumps(r, ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n').encode()
                     for r in immutable)
@@ -200,7 +200,6 @@ def load_catalog(path):
             require(r['review']['url'] not in urls)
             urls.add(r['review']['url'])
     require(not held and len(visible) == 72, 'catalog roster or privacy scope changed')
-    require(digest(''.join(i + '\n' for i in sorted(visible)).encode()) == VISIBLE_IDS_SHA256)
     return rows, visible
 
 

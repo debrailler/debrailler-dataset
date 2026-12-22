@@ -669,17 +669,20 @@ class Tests(unittest.TestCase):
                 row['source'][key] = row['source'][key].replace('.jpg', f'{n}.jpg')
             rows.append(row)
         body = app.scope_bytes(rows)
-        ids = d(''.join(i + '\n' for i in sorted(r['id'] for r in rows)).encode())
         self.manifest.write_bytes(body)
         with patch.object(app, 'CATALOG_SHA256', d(body)), patch.object(app, 'SCOPE_SHA256', d(body)), \
-                patch.object(app, 'VISIBLE_IDS_SHA256', ids), patch.object(app, 'Client') as client:
+                patch.object(app, 'Client') as client:
             self.assertEqual(self.cli('--check-manifest')[0], 0)
             self.assertEqual(self.cli('--list')[0], 0)
             self.assertEqual(self.cli('--preview', '--id', 'commons-1')[0], 1)
             self.manifest.write_bytes(body + b'\n')
             self.assertEqual(self.cli('--check-manifest')[0], 1)
-            for bad in (body.replace(b'opt_in_with_scope_warning', b'targeted_review_before_public_raw_fetch'), body.replace(b'Focal map', b'Approved'),
-                        body.replace(b'commons-1"', b'commons-91"'), body.split(b'\n', 1)[1]):
+            # A new catalog checksum alone cannot authorize a different roster or warning.
+            for bad in (body.replace(b'opt_in_with_scope_warning', b'targeted_review_before_public_raw_fetch'),
+                        body.replace(b'Focal map', b'Approved', 1),
+                        body.replace(b'commons-1"', b'commons-91"', 1),
+                        body.replace(b'region_only', b'full', 1),
+                        body.split(b'\n', 1)[1]):
                 self.manifest.write_bytes(bad)
                 with patch.object(app, 'CATALOG_SHA256', d(bad)):
                     self.assertEqual(self.cli('--check-manifest')[0], 1)
