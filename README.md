@@ -17,6 +17,10 @@ Download `SHA256SUMS`, `debrailler-commons-labels-v0.1.zip`, `debrailler-commons
 - **Default 84-record local rebuild & viewer:** [DOWNLOAD.md](DOWNLOAD.md)
 - **Add-on 72-source opt-in downloader:** [DOWNLOAD-COMMONS72.md](DOWNLOAD-COMMONS72.md)
 
+## DebraillerBench
+
+[Score whole-photo Braille transcriptions](DEBRAILLERBENCH.md) on a separate regression set of 32 document photos and 10 guided repeats from 19 text groups. The images and references remain private during review.
+
 ## Quick Start
 
 ### Read labels without downloading photos (Python 3.11+, stdlib only)
