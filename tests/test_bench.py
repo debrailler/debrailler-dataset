@@ -102,6 +102,18 @@ if image.stem == 'a':
         with redirect_stderr(StringIO()), self.assertRaisesRegex(SystemExit, '2'):
             bench.main(args)
 
+    def test_multiline_reader_preserves_output_and_scores_normalized_cells(self):
+        row = self.image_row()
+        row['lines'] = ['⠃ ⠁', '⠉']
+        write(self.manifest, [row])
+        lines = ['⠃⠀ ⠁ ', '', '⠉']
+        script = "print(" + repr("\n".join(lines)) + ")"
+        with redirect_stdout(StringIO()) as out:
+            bench.main(self.reader_args(script))
+        base = json.loads(out.getvalue())['base']
+        self.assertEqual((base['exact'], base['reference_chars'], base['edits']), (1, 5, 0))
+        self.assertEqual(json.loads(self.predictions.read_text(encoding='utf-8'))['lines'], lines)
+
     def test_reject_invalid_images_before_invoking_reader(self):
         a = self.image_row()
         target = self.manifest.parent / a['image']

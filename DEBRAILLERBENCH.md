@@ -1,6 +1,6 @@
 # DebraillerBench
 
-Evaluate a reader on whole photos of six-dot Braille. Run a local command on each image or bring predictions from a batch reader. Both modes use the same transcription scorer and need only Python 3.11+ on Linux or macOS. The example needs no model or private photos. The private photo collection is separate from the Commons releases.
+Evaluate a reader on whole photos of six-dot Braille. Run a local command on each image or bring predictions from a batch reader. Both modes use the same transcription scorer and need only Python 3.11+ on Linux or macOS. The synthetic example needs no model or downloads.
 
 ## Try it offline
 
@@ -61,8 +61,27 @@ python3 -B -m debrailler_dataset.bench /path/to/manifest.jsonl /path/to/new-pred
 - Cell error rate (CER) is unit-cost Levenshtein distance divided by normalized reference length. Rates are fractions. Insertions can push CER above 100%. Report per-photo median and P90 (linear interpolation at 0.9 × (n − 1)), exact reads, reads within 2% and empty outputs. Missing IDs count as empty (100% error) and also as `missing`.
 - `pooled_cer` divides total edits by total reference length. `median_of_group_medians` weights each text group equally. Keep matching and overlapping texts together in any split. Repeated captures and small cohorts give limited evidence about new pages. Region-filtered results are not comparable with this whole-photo protocol.
 
-## Scope of the private evaluation
+## DebraillerBench v0.1.0
 
-The owner collection has 27 base photos (20 Russian and 7 German) across 14 normalized text groups, plus 10 guided repeats of four Russian groups under different lighting. Two German groups overlap. Five third-party English photos and their references are excluded. No private images or labels ship with the tool.
+This 32-photo benchmark is a separate package from the Commons annotation releases. Keep `debraillerbench-ru-de-v0.1.0.zip`, `manifest.jsonl`, `README.md` and `SHA256SUMS` together in their own directory outside Git. On macOS substitute `shasum -a 256 -c SHA256SUMS`.
 
-For the v4 document model these 37 photos were **evaluation-only**. No exact image match was found among the 182 distinct v4 training hashes. Checkpoint control used 87 public inputs before the broader evaluation replay. Earlier cross-fit experiments used pseudo-labels from 24 of the 27 base photos across all 14 groups, and development used previous evaluation results. Use independently collected pages for claims about unseen data.
+```sh
+assets="/path/to/benchmark"
+(cd "$assets" && sha256sum -c SHA256SUMS)
+work="$(mktemp -d)"
+unzip -q "$assets/debraillerbench-ru-de-v0.1.0.zip" -d "$work"
+cmp "$assets/manifest.jsonl" "$work/manifest.jsonl"
+python3 -B -m debrailler_dataset.bench "$work/manifest.jsonl" "$work/predictions.jsonl" \
+  --reader /path/to/your-reader
+```
+
+| Cohort | Russian | German | Text groups | Normalized reference characters |
+| --- | ---: | ---: | ---: | ---: |
+| Base | 15 | 7 | 9 | 8,788 |
+| Guided repeats | 10 | 0 | 4 of the same 9 | 6,276 |
+
+The images are upright, lossless WebPs with camera metadata removed. IDs have gaps. The guided captures repeat four Russian texts under different lighting. German group g01 is the end of g11 after normalization. Keep all five of those images together in any split.
+
+The dataset owner dedicates all rights they hold in the photos, labels and compilation under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/legalcode.en). The owner reports permission to include the teaching materials and exercises in this benchmark. CC0 does not extend to third-party texts, editions or personal rights. See the ZIP’s README for each group, including the professional listing in g08 and the public-domain story in g17.
+
+For the v4 document model these 32 photos were **evaluation-only**. No exact image matched the 182 distinct v4 training hashes. Checkpoint control used 87 public inputs before the broader evaluation replay. Earlier cross-fit experiments used pseudo-labels from 19 of these 22 base photos across all nine groups, and development used previous evaluation results. Use independently collected pages for claims about unseen data.
