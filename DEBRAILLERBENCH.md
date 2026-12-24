@@ -61,19 +61,22 @@ python3 -B -m debrailler_dataset.bench /path/to/manifest.jsonl /path/to/new-pred
 - Cell error rate (CER) is unit-cost Levenshtein distance divided by normalized reference length. Rates are fractions. Insertions can push CER above 100%. Report per-photo median and P90 (linear interpolation at 0.9 × (n − 1)), exact reads, reads within 2% and empty outputs. Missing IDs count as empty (100% error) and also as `missing`.
 - `pooled_cer` divides total edits by total reference length. `median_of_group_medians` weights each text group equally. Keep matching and overlapping texts together in any split. Repeated captures and small cohorts give limited evidence about new pages. Region-filtered results are not comparable with this whole-photo protocol.
 
-## DebraillerBench v0.1.0
+## Dataset v0.2.0
 
-This 32-photo benchmark is a separate package from the Commons annotation releases. Keep `debraillerbench-ru-de-v0.1.0.zip`, `manifest.jsonl`, `README.md` and `SHA256SUMS` together in their own directory outside Git. On macOS substitute `shasum -a 256 -c SHA256SUMS`.
+Dataset v0.2.0 includes DebraillerBench v0.1.0. Download only `debraillerbench-ru-de-v0.1.0.zip` and `DEBRAILLERBENCH-SHA256SUMS` from the same [Dataset release](https://github.com/debrailler/debrailler-dataset/releases) to a directory outside Git. The ZIP already contains `README.md` and `manifest.jsonl`.
+
+Use the verification commands below for the combined release. The standalone instructions inside the ZIP assume a separate manifest and a file named `SHA256SUMS`. In Dataset v0.2.0 that filename belongs to the Commons files. On macOS use `shasum -a 256 -c DEBRAILLERBENCH-SHA256SUMS`.
 
 ```sh
-assets="/path/to/benchmark"
-(cd "$assets" && sha256sum -c SHA256SUMS)
+assets="/path/to/release-assets"
+(cd "$assets" && sha256sum -c DEBRAILLERBENCH-SHA256SUMS)
 work="$(mktemp -d)"
 unzip -q "$assets/debraillerbench-ru-de-v0.1.0.zip" -d "$work"
-cmp "$assets/manifest.jsonl" "$work/manifest.jsonl"
 python3 -B -m debrailler_dataset.bench "$work/manifest.jsonl" "$work/predictions.jsonl" \
   --reader /path/to/your-reader
 ```
+
+For existing predictions omit `--reader` and replace the predictions path with your JSONL file.
 
 | Cohort | Russian | German | Text groups | Normalized reference characters |
 | --- | ---: | ---: | ---: | ---: |
