@@ -19,7 +19,7 @@ Download `SHA256SUMS`, `debrailler-commons-labels-v0.1.zip`, `debrailler-commons
 
 ## DebraillerBench
 
-[Score whole-photo Braille transcriptions](DEBRAILLERBENCH.md) on a separate regression set of 32 document photos and 10 guided repeats from 19 text groups. The images and references remain private during review.
+[Run a reader or score saved Braille transcriptions](DEBRAILLERBENCH.md) offline. Try the synthetic example with Python 3.11+ or supply your own images and references. No benchmark photos are bundled.
 
 ## Quick Start
 
